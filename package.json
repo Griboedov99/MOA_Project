@@ -1,0 +1,13 @@
+{
+  "name": "mas-orchestrator",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "MAS: multi-tier app code generation via MCP (local planner/critic + frontier coder)",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.23.8"
+  }
+}

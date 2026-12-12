@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "mas-orchestrator": {
+      "command": "node",
+      "args": ["/ABSOLUTE/path/to/MASplugin/server.js"],
+      "timeout": 300
+    }
+  }
+}

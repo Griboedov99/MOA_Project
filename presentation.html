@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>MAS — мультиуровневая кодогенерация через MCP</title>
+<style>
+  :root { --accent:#4a9eff; --ok:#4cc38a; --warn:#f5a623; --bg:#141821; --panel:#1c2230; --text:#e8ecf3; --dim:#9aa7bd; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+         font-size: 30px; line-height: 1.5; overflow: hidden; }
+  .slide { display: none; position: absolute; inset: 0; padding: 60px 90px; flex-direction: column; }
+  .slide.active { display: flex; }
+  h1 { font-size: 56px; color: var(--accent); margin-bottom: 24px; }
+  h2 { font-size: 44px; margin-bottom: 30px; border-left: 8px solid var(--accent); padding-left: 22px; }
+  h3 { font-size: 32px; color: var(--accent); margin: 18px 0 10px; }
+  p, li { font-size: 30px; }
+  ul { margin-left: 40px; }
+  li { margin: 12px 0; }
+  b { color: #fff; }
+  .dim { color: var(--dim); font-size: 26px; }
+  table { border-collapse: collapse; margin: 14px 0; width: 100%; }
+  th, td { border: 1px solid #2c3547; padding: 12px 18px; text-align: left; font-size: 28px; }
+  th { background: var(--panel); color: var(--accent); }
+  code, .mono { font-family: "SF Mono", Menlo, monospace; background: var(--panel); padding: 2px 10px;
+                border-radius: 6px; font-size: 27px; color: #ffd479; }
+  .cols { display: flex; gap: 40px; margin-top: 10px; }
+  .col { flex: 1; background: var(--panel); border-radius: 14px; padding: 24px 28px; }
+  .col h3 { margin-top: 0; }
+  .badge { display: inline-block; padding: 2px 14px; border-radius: 20px; font-size: 26px; font-weight: 600; }
+  .w { background: #1f4632; color: var(--ok); }
+  .m { background: #3d3413; color: var(--warn); }
+  .s { background: #3a1f2c; color: #ff7b9c; }
+  .arrow { color: var(--accent); font-weight: 700; }
+  .footer { position: fixed; bottom: 18px; right: 40px; color: var(--dim); font-size: 24px; }
+  .progress { position: fixed; top: 0; left: 0; height: 6px; background: var(--accent); transition: width .2s; }
+  pre { background: var(--panel); border-radius: 12px; padding: 20px 26px; font-family: "SF Mono", Menlo, monospace;
+        font-size: 25px; line-height: 1.45; color: #cfe3ff; margin: 12px 0; white-space: pre-wrap; }
+  .center { justify-content: center; align-items: center; text-align: center; }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+
+<!-- 1 -->
+<section class="slide center">
+  <h1>MAS: мультиуровневая кодогенерация через MCP</h1>
+  <p style="font-size:36px">Локальная модель <b>планирует и ревьюит</b> · frontier-модель <b>пишет код</b> · <code>node --check</code> <b>подтверждает</b></p>
+  <p class="dim" style="margin-top:40px">Лаборатория облачных и мобильных технологий · 2 пары × 90 минут</p>
+  <p class="dim" style="margin-top:20px">← → листать · F — полный экран</p>
+</section>
+
+<!-- 2 -->
+<section class="slide">
+  <h2>Где мы сейчас: прошлая лаба</h2>
+  <ul>
+    <li>Собрали свой <b>MCP-сервер</b>: Tools, stdio, JSON-RPC, zod-схемы, аннотации</li>
+    <li>Подключили к <b>Cline</b> — зелёный в панели, вызовы из Plan и Act</li>
+    <li>Знали золотое правило: <code>stdout = протокол</code>, логи → stderr</li>
+  </ul>
+  <h3>Чего не хватало</h3>
+  <ul>
+    <li>Модель <b>одна на всё</b> — и план, и код, и проверка</li>
+    <li>Нет состояния: Tool не помнит, что было «до»</li>
+    <li>«Готово» объявляла сама модель — <b>никто не проверял</b></li>
+  </ul>
+</section>
+
+<!-- 3 -->
+<section class="slide">
+  <h2>Проблема: одна модель на всё</h2>
+  <div class="cols">
+    <div class="col">
+      <h3>Только frontier (DeepSeek/GPT)</h3>
+      <ul>
+        <li>Дорого: каждый чих — платный вызов</li>
+        <li>Медленно: reasoning по 30–60 секунд</li>
+      </ul>
+    </div>
+    <div class="col">
+      <h3>Только локальная (Ollama 3b)</h3>
+      <ul>
+        <li>Планирует неплохо — бесплатно</li>
+        <li>Код пишет слабо, часто «болтает» вместо кода</li>
+      </ul>
+    </div>
+  </div>
+  <h3 style="margin-top:26px">Решение большой системы (Aproof): каскад</h3>
+  <p>Частые короткие задачи — <b>локально</b>; редкий сложный код — <b>frontier</b>; что проверяется детерминированно — <b>без LLM</b>. Экономия платных токенов: <b>70–90 %</b>.</p>
+</section>
+
+<!-- 4 -->
+<section class="slide">
+  <h2>Матрица тиров — зашиваем в Tool'ы</h2>
+  <table>
+    <tr><th>Работа</th><th>Модель</th><th>Почему</th></tr>
+    <tr><td>Декомпозиция запроса на шаги</td><td><span class="badge m">weak · локальная</span></td><td>шаблонно, много токенов — дёшево</td></tr>
+    <tr><td>Генерация кода шага</td><td><span class="badge s">strong · frontier</span></td><td>качество решает</td></tr>
+    <tr><td>Ревью (OK / FIX)</td><td><span class="badge m">weak · локальная</span></td><td>короткий ответ, много итераций</td></tr>
+    <tr><td>Проверка компиляции</td><td><b>без LLM</b></td><td>детерминировано, бесплатно</td></tr>
+  </table>
+  <p class="dim">Правило: частые и короткие — локально; редкие и сложные — frontier; проверяемое — инструментом.</p>
+</section>
+
+<!-- 5 -->
+<section class="slide">
+  <h2>Архитектура MAS</h2>
+  <pre>  Cline (агент-хост)          MCP-сервер mas-orchestrator         исполнители
+       │  next_step  ──────────►  машина состояний пайплайна
+       │  plan_app   ──────────►  plan_app      ────►  Ollama (weak): план
+       │  generate   ──────────►  generate_code ────►  Frontier API: код
+       │  review     ──────────►  review_code   ────►  Ollama: OK / FIX
+       │  run_check  ──────────►  node --check  ────►  вердикт: сдано/ошибка</pre>
+  <ul>
+    <li>Состояние пайплайна — <b>внутри сервера</b>: план, текущий шаг, код, счётчик fix</li>
+    <li>Cline больше не решает сам, что звать: Tool <code>next_step</code> возвращает <b>одну инструкцию</b></li>
+    <li>Всё через stdio, как в прошлой лабе; ключи — только в <code>env</code> конфига</li>
+  </ul>
+</section>
+
+<!-- 6 -->
+<section class="slide">
+  <h2>Шесть Tool сервера</h2>
+  <table>
+    <tr><th>Tool</th><th>Модель</th><th>Что делает</th></tr>
+    <tr><td><code>plan_app</code></td><td><span class="badge m">weak</span></td><td>запрос → 3–5 шагов-файлов (JSON)</td></tr>
+    <tr><td><code>generate_code</code></td><td><span class="badge s">strong</span></td><td>код текущего шага, только ```js блок</td></tr>
+    <tr><td><code>review_code</code></td><td><span class="badge m">weak</span></td><td><code>OK</code> или <code>FIX: замечание</code></td></tr>
+    <tr><td><code>save_code</code></td><td>—</td><td>пишет файл в <code>output/</code> (меняет мир!)</td></tr>
+    <tr><td><code>run_check</code></td><td>—</td><td><code>node --check</code>: сдано / первая ошибка</td></tr>
+    <tr><td><code>next_step</code></td><td>—</td><td>оркестратор: что делать сейчас</td></tr>
+  </table>
+  <p class="dim">В стартере plan_app и generate_code уже работают; review_code, run_check, next_step — ваша реализация в паре 2.</p>
+</section>
+
+<!-- 7 -->
+<section class="slide">
+  <h2>Цикл: одна итерация шага</h2>
+  <pre>plan ──► generate (frontier) ──► review (weak) ──┬─► OK ──► save ──► node --check ──┐
+              ▲                                  │                                  │
+              └────── FIX: замечание (≤ 2) ◄─────┘            следующая итерация ◄────┘</pre>
+  <ul>
+    <li><b>Fix-лимит ≤ 2</b>: иначе цикл не сойдётся никогда — после лимита идём дальше</li>
+    <li><code>run_check</code> = <b>«прувер»</b>: компилируется — шаг сдан. Это единственный вердикт</li>
+    <li>«Готово» объявляет <code>node --check</code>, а не модель</li>
+  </ul>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <h2>Промпт-дисциплина: модели «болтают»</h2>
+  <p>Реальный ответ исполнителя без дисциплины:</p>
+  <pre>«Конечно! Вот доказательство... мы можем использовать функции,
+потому что они позволяют... Итак:
+```js
+function add(a,b){return a+b}
+```
+Надеюсь, это поможет!»</pre>
+  <h3>Два защиты в server.js</h3>
+  <ul>
+    <li><code>extractCode()</code> — достаёт только ```js блок, прозу отбрасывает</li>
+    <li>Системный промпт: «верни ТОЛЬКО код, без пояснений и markdown»</li>
+  </ul>
+  <p class="dim">В большой системе это ещё и лимит выходных токенов с ретраем по маркеру previous_output_rejected.</p>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <h2>План пары 1 (теория + каркас)</h2>
+  <table>
+    <tr><th>Время</th><th>Блок</th></tr>
+    <tr><td>0–10</td><td>Мост: общее с большой системой, зачем каскад</td></tr>
+    <tr><td>10–30</td><td>Матрица тиров + архитектура MAS (6 Tool)</td></tr>
+    <tr><td>30–55</td><td>Стартер: npm install, пайп-тест <code>pipe-test.py</code>, подключение к Cline</td></tr>
+    <tr><td>55–80</td><td><code>plan_app</code> + <code>generate_code</code> живьём: обе модели в логе</td></tr>
+    <tr><td>80–90</td><td>Задание на пару 2</td></tr>
+  </table>
+</section>
+
+<!-- 10 -->
+<section class="slide">
+  <h2>План пары 2 (практика)</h2>
+  <table>
+    <tr><th>Время</th><th>Блок</th></tr>
+    <tr><td>0–10</td><td>Выбор темы (что генерируем: калькулятор, утилита, CLI)</td></tr>
+    <tr><td>10–30</td><td><code>review_code</code> + fix-лимит</td></tr>
+    <tr><td>30–50</td><td><code>save_code</code> + <code>run_check</code> («прувер»)</td></tr>
+    <tr><td>50–70</td><td><code>next_step</code>: полный цикл Plan → Act</td></tr>
+    <tr><td>70–90</td><td>Демо по 2 минуты на пару</td></tr>
+  </table>
+</section>
+
+<!-- 11 -->
+<section class="slide">
+  <h2>Ход выполнения (пара 2)</h2>
+  <ol>
+    <li>Пайп-тест: <code>python3 pipe-test.py</code> — последовательный цикл с обеими моделями</li>
+    <li>Реализуете 3 Tool по закомментированным секциям в <code>server.js</code></li>
+    <li>Негативные тесты: <code>generate_code</code> без плана → <code>isError</code>; <code>run_check</code> вне цикла → <code>isError</code></li>
+    <li>Полный прогон из Cline: одна строка в чат → папка <code>output/</code> с файлами</li>
+    <li>Демо: показать <b>fix-цикл</b> (ревью вернуло FIX, генератор исправил) и вердикт <code>run_check</code></li>
+  </ol>
+  <p class="dim">Важно: запросы к серверу — строго по одному. SDK исполняет их конкурентно: пачка промчится вперёд медленного LLM-вызова.</p>
+</section>
+
+<!-- 12 -->
+<section class="slide">
+  <h2>Частые ошибки</h2>
+  <table>
+    <tr><th>Симптом</th><th>Причина</th><th>Решение</th></tr>
+    <tr><td>Frontier: HTTP 401</td><td>ключ не в <code>env</code></td><td>проверьте блок env в настройках</td></tr>
+    <tr><td>План — мусор, не JSON</td><td>локальная модель «болтает»</td><td><code>extractJson</code> уже чинит; ретрай встроен</td></tr>
+    <tr><td>Код с пояснениями</td><td>промпт-дисциплина</td><td><code>extractCode</code> + жёсткий системный промпт</td></tr>
+    <tr><td>Бесконечный цикл</td><td>нет fix-лимита</td><td>счётчик ≤ 2</td></tr>
+    <tr><td>«плана нет» на каждом шаге</td><td>пачка запросов конкурентно</td><td>запросы по одному (pipe-test.py)</td></tr>
+    <tr><td>Сервер молчит</td><td><code>console.log</code> в stdout</td><td>только <code>console.error</code></td></tr>
+  </table>
+</section>
+
+<!-- 13 -->
+<section class="slide">
+  <h2>Критерии сдачи</h2>
+  <ul>
+    <li><b>6 Tool</b> в <code>tools/list</code>, у каждого description с «Use this when…»</li>
+    <li>Локальная и frontier модели <b>видны в разных Tool</b> в логе шагов Cline</li>
+    <li>Fix-цикл показан живьём: FIX → исправление → OK</li>
+    <li><code>run_check</code> различает успех и первую строку ошибки</li>
+    <li>Негативные тесты дают <code>isError: true</code> с причиной</li>
+    <li>Ключ API — только в <code>env</code>, не в коде</li>
+  </ul>
+</section>
+
+<!-- 14 -->
+<section class="slide">
+  <h2>Полезные ссылки</h2>
+  <ul>
+    <li>MCP спецификация — <span class="mono">modelcontextprotocol.io</span></li>
+    <li>SDK (TypeScript) — <span class="mono">github.com/modelcontextprotocol/typescript-sdk</span></li>
+    <li>Cline — <span class="mono">github.com/cline/cline</span> · <span class="mono">docs.cline.bot</span></li>
+    <li>Ollama (OpenAI-совместимый API) — <span class="mono">github.com/ollama/ollama/blob/main/docs/openai.md</span></li>
+    <li>DeepSeek API — <span class="mono">api-docs.deepseek.com</span></li>
+    <li>Building Effective Agents (Anthropic) — план-then-execute, эскалация</li>
+    <li>Стартер — <span class="mono">/Users/brf/Desktop/MASplugin/</span> (server.js, pipe-test.py, README)</li>
+    <li>Эталон большой системы — <span class="mono">/Users/brf/Desktop/zIAC/Aproof/ARCHITECTURE.md</span></li>
+  </ul>
+</section>
+
+<!-- 15 -->
+<section class="slide center">
+  <h1>Начнём</h1>
+  <p style="font-size:34px">Открывайте терминал: <code>cd MASplugin && npm install</code></p>
+  <p class="dim" style="margin-top:30px">Вопросы — в студию. Листайте стрелками.</p>
+</section>
+
+<div class="footer" id="counter">1 / 15</div>
+<script>
+  const slides = document.querySelectorAll(".slide");
+  let cur = 0;
+  function show(n) {
+    cur = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, i) => s.classList.toggle("active", i === cur));
+    document.getElementById("counter").textContent = `${cur + 1} / ${slides.length}`;
+    document.getElementById("progress").style.width = `${((cur + 1) / slides.length) * 100}%`;
+  }
+  document.addEventListener("keydown", (e) => {
+    if (["ArrowRight", "PageDown", " ", "Enter"].includes(e.key)) { show(cur + 1); e.preventDefault(); }
+    if (["ArrowLeft", "PageUp", "Backspace"].includes(e.key)) { show(cur - 1); e.preventDefault(); }
+    if (e.key === "f" || e.key === "F" || e.key === "а" || e.key === "А") document.documentElement.requestFullscreen();
+  });
+  document.addEventListener("click", (e) => { if (e.target.closest("a")) return; show(cur + 1); });
+  show(0);
+</script>
+</body>
+</html>

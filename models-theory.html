@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Большие и малые языковые модели: устройство, сжатие, адаптация</title>
+<style>
+  :root { --accent:#7aa2ff; --ok:#4cc38a; --warn:#f5a623; --bg:#10141d; --panel:#1a2130; --text:#e8ecf3; --dim:#9aa7bd; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+         font-size: 30px; line-height: 1.5; overflow: hidden; }
+  .slide { display: none; position: absolute; inset: 0; padding: 56px 84px; flex-direction: column; }
+  .slide.active { display: flex; }
+  h1 { font-size: 52px; color: var(--accent); margin-bottom: 22px; }
+  h2 { font-size: 42px; margin-bottom: 26px; border-left: 8px solid var(--accent); padding-left: 22px; }
+  h3 { font-size: 30px; color: var(--accent); margin: 14px 0 8px; }
+  p, li { font-size: 29px; }
+  ul { margin-left: 40px; }
+  li { margin: 10px 0; }
+  b { color: #fff; }
+  .dim { color: var(--dim); font-size: 25px; }
+  table { border-collapse: collapse; margin: 12px 0; width: 100%; }
+  th, td { border: 1px solid #2c3547; padding: 10px 16px; text-align: left; font-size: 26px; }
+  th { background: var(--panel); color: var(--accent); }
+  code, .mono { font-family: "SF Mono", Menlo, monospace; background: var(--panel); padding: 2px 10px;
+                border-radius: 6px; font-size: 26px; color: #ffd479; }
+  pre { background: var(--panel); border-radius: 12px; padding: 18px 24px; font-family: "SF Mono", Menlo, monospace;
+        font-size: 23px; line-height: 1.4; color: #cfe3ff; margin: 10px 0; white-space: pre-wrap; }
+  .cols { display: flex; gap: 34px; margin-top: 8px; }
+  .col { flex: 1; background: var(--panel); border-radius: 14px; padding: 20px 26px; }
+  .col h3 { margin-top: 0; }
+  .badge { display: inline-block; padding: 2px 14px; border-radius: 20px; font-size: 24px; font-weight: 600; }
+  .w { background: #1f4632; color: var(--ok); }
+  .m { background: #3d3413; color: var(--warn); }
+  .s { background: #3a1f2c; color: #ff7b9c; }
+  .footer { position: fixed; bottom: 16px; right: 40px; color: var(--dim); font-size: 22px; }
+  .progress { position: fixed; top: 0; left: 0; height: 6px; background: var(--accent); transition: width .2s; }
+  .center { justify-content: center; align-items: center; text-align: center; }
+  .gpu { display: inline-block; border: 2px solid var(--accent); border-radius: 10px; padding: 10px 16px;
+         text-align: center; font-size: 24px; margin: 6px; background: var(--panel); }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+
+<!-- 1 -->
+<section class="slide center">
+  <h1>Большие и малые языковые модели</h1>
+  <p style="font-size:38px">Устройство · сжатие · адаптация · размещение на GPU · форматы файлов</p>
+  <p class="dim" style="margin-top:36px">Теоретический минимум к практическому занятию по MAS · ← → листать · F — полный экран</p>
+</section>
+
+<!-- 2 -->
+<section class="slide">
+  <h2>LLM и SLM: что это и чем отличаются</h2>
+  <div class="cols">
+    <div class="col">
+      <h3>LLM — большие языковые модели</h3>
+      <p><b>Десятки–сотни миллиардов</b> параметров. Обучены на огромных текстах.</p>
+      <p>Примеры: DeepSeek-V3 (671 млрд), GPT-4, Claude, Gemini.</p>
+      <p>Работают в дата-центрах на дорогих GPU. Доступ — по API.</p>
+    </div>
+    <div class="col">
+      <h3>SLM — малые языковые модели</h3>
+      <p><b>0.5–13 млрд</b> параметров. Обучены на хорошем, но меньшем корпусе.</p>
+      <p>Примеры: Qwen2.5-Coder-7B (наш сервер), qwen2.5-coder:3b (наши MacBook), Phi-3, Gemma-2-9B.</p>
+      <p>Работают прямо на ноутбуке, бесплатно и приватно.</p>
+    </div>
+  </div>
+  <h3>Области применения</h3>
+  <ul>
+    <li><b>LLM</b>: сложные рассуждения, длинные документы, творческий код</li>
+    <li><b>SLM</b>: классификация, извлечение данных, ревью кода, работа на устройстве без интернета</li>
+  </ul>
+</section>
+
+<!-- 3 -->
+<section class="slide">
+  <h2>Как устроена языковая модель</h2>
+  <pre>Текст: «сумма» ──► токенизация ──► [3045, 8811, 7]  (номера токенов)
+        │
+        ▼
+Эмбеддинги: каждый номер → вектор из N чисел (например, 4096 чисел)
+        │
+        ▼
+Слои трансформера (30–100 слоёв): каждый слой «осмысливает» контекст
+        через механизм внимания (attention) — какие токены связаны друг с другом
+        │
+        ▼
+Выход: вероятности следующего токена → выбор → снова вход (генерация)</pre>
+  <ul>
+    <li><b>Параметры</b> — это веса матриц внутри слоёв. «Модель на 7 млрд» = 7 миллиардов чисел</li>
+    <li>Каждое число хранится в 16 бит (FP16) → модель на 7 млрд ≈ <b>14 ГБ</b> только весов</li>
+    <li>Всё остальное (квантизация, прунинг, LoRA) — про то, как <b>уменьшить и изменить эти числа</b></li>
+  </ul>
+</section>
+
+<!-- 4 -->
+<section class="slide">
+  <h2>Эмбеддинги: векторы смысла</h2>
+  <pre>«доказательство» → [0.21, -0.03, 0.87, …]   (вектор из 384–4096 чисел)
+«theorem»        → [0.19, -0.02, 0.85, …]   ← близкий вектор: смысл похож
+«кот»            → [-0.4, 0.9, -0.1, …]     ← далёкий вектор</pre>
+  <h3>Зачем нужны векторы</h3>
+  <ul>
+    <li><b>Семантический поиск</b>: «найди похожую лемму» = найди ближайший вектор (наш MemoGraph)</li>
+    <li><b>RAG</b>: передать модели только релевантные фрагменты документа</li>
+    <li><b>Кластеризация и классификация</b> текстов без ручных правил</li>
+  </ul>
+  <p class="dim">Считаются отдельной embedding-моделью (например, bge-small, 384 числа) или первым слоем самой LLM.</p>
+</section>
+
+<!-- 5 -->
+<section class="slide">
+  <h2>Llama и аналоги: открытые веса</h2>
+  <table>
+    <tr><th>Семейство</th><th>Автор</th><th>Особенность</th></tr>
+    <tr><td>Llama 3.x</td><td>Meta</td><td>запустило волну открытых моделей (2023)</td></tr>
+    <tr><td>Qwen 2.5/3</td><td>Alibaba</td><td>сильные coder-версии — наши исполнители</td></tr>
+    <tr><td>Mistral / MoE</td><td>Mistral AI</td><td>смесь экспертов: активна лишь часть модели</td></tr>
+    <tr><td>Gemma</td><td>Google</td><td>наша Gemma-4-26B (MoE, эксперты в RAM)</td></tr>
+    <tr><td>DeepSeek</td><td>DeepSeek</td><td>frontier по API + открытые дистилляты</td></tr>
+    <tr><td>Phi</td><td>Microsoft</td><td>маленькие модели, обученные на «умных» данных</td></tr>
+  </table>
+  <p class="dim">«Открытые веса» = файлы весов можно скачать и запустить у себя. Загрузчик (loader) — Ollama / llama.cpp (формат GGUF).</p>
+</section>
+
+<!-- 6 -->
+<section class="slide">
+  <h2>Квантизация: меньше бит на число</h2>
+  <p>Веса хранятся как числа. Можно хранить их грубее — модель меньше, точность чуть ниже.</p>
+  <table>
+    <tr><th>Формат</th><th>Бит/вес</th><th>Размер 7B-модели</th><th>Качество</th></tr>
+    <tr><td>FP16 / BF16</td><td>16</td><td>≈ 14 ГБ</td><td>эталон</td></tr>
+    <tr><td>Q8_0</td><td>8</td><td>≈ 7.5 ГБ</td><td>почти не отличимо</td></tr>
+    <tr><td><b>Q4_K_M</b></td><td>~4.5</td><td><b>≈ 4.7 ГБ</b></td><td>незначительная деградация</td></tr>
+    <tr><td>Q2_K</td><td>~2.5</td><td>≈ 2.8 ГБ</td><td>заметно хуже</td></tr>
+  </table>
+  <ul>
+    <li>Это стандартный путь: скачали FP16 → квантовали → запустили на ноутбуке (наш Q4_K_M ≈ 4.7 ГБ)</li>
+    <li>Квантизация также ускоряет вывод: меньше данных читать из памяти</li>
+  </ul>
+</section>
+
+<!-- 7 -->
+<section class="slide">
+  <h2>Прунинг: обрезка модели</h2>
+  <pre>Матрица весов ДО:            ПОСЛЕ обрезки (нули выброшены):
+[ 0.8   0.01  -0.7  ]        [ 0.8   0  -0.7 ]
+[ 0.02  0.9   0.03 ]   ──►   [ 0     0.9  0   ]      («важные» числа остались)
+[ 0.05  0.1  -0.9  ]         [ 0.05  0  -0.9 ]</pre>
+  <ul>
+    <li><b>По величине</b>: числа близкие к нулю не влияют на ответ — их обнуляют</li>
+    <li><b>Структурный</b>: удаляют целые нейроны/слои/головы внимания — реальное ускорение</li>
+    <li>После прунинга модель <b>дообучают коротким прогоном</b> — точность восстанавливается</li>
+    <li>Частный случай: <b>MoE</b> (смесь экспертов) — каждый токен идёт через 1–2 эксперта из многих. Наша Gemma-4-26B-A4B: всего 26 млрд, активных 4 млрд</li>
+  </ul>
+</section>
+
+<!-- 8 -->
+<section class="slide">
+  <h2>Дистилляция: большая учит маленькую</h2>
+  <pre>Большая модель (учитель, 671 млрд)           Малая модель (ученик, 7 млрд)
+      «рассуждает» над задачей  ──────────►  учится повторять её выводы
+      (логика, объяснения)                   (на готовых примерах рассуждений)</pre>
+  <ul>
+    <li>Пример: <b>DeepSeek-R1-Distill-Qwen-7B</b> — маленькая Qwen, обученная на рассуждениях большой R1</li>
+    <li>Ученик получает <b>часть способностей учителя за долю цены</b> — работает локально</li>
+    <li>Отличие от файнтюна: дистилляция учит <b>способу мышления</b>, файнтюн — <b>новому навыку/формату</b></li>
+  </ul>
+</section>
+
+<!-- 9 -->
+<section class="slide">
+  <h2>Файнтюнинг (SFT): обучение новому навыку</h2>
+  <ul>
+    <li>Берётся готовая модель + <b>свой набор примеров</b> (промпт → правильный ответ)</li>
+    <li>Модель дообучается: веса слегка сдвигаются в сторону нужного поведения</li>
+    <li>Полный файнтюн меняет все веса: нужен GPU-кластер и 14+ ГБ на веса FP16</li>
+    <li>Дешёвая альтернатива — <b>LoRA</b> → следующий слайд</li>
+  </ul>
+  <p class="dim">Формат данных SFT: {"prompt": "...", "response": "..."} — сотни–десятки тысяч пар.</p>
+</section>
+
+<!-- 10 -->
+<section class="slide">
+  <h2>LoRA: маленькие адаптеры вместо переобучения</h2>
+  <pre>Веса модели W (14 ГБ, заморожены)  +  адаптер A·B (мегабайты, обучается)
+
+        W ──────────────────► выход
+        ▲
+        └── + ΔW, где ΔW = A × B
+            A: 4096 × 8   (маленькая матрица)
+            B: 8 × 4096   (ранг r = 8!)   ──► вместо 16 млн чисел — 65 тысяч</pre>
+  <ul>
+    <li><b>Зачем</b>: обучаем только A и B — 10–100 МБ вместо 14 ГБ; базу можно не трогать и переиспользовать</li>
+    <li><b>Одна база + много адаптеров</b>: одна модель — десятки «характеров» (переключение за секунды)</li>
+  </ul>
+</section>
+
+<!-- 11 -->
+<section class="slide">
+  <h2>Виды LoRA</h2>
+  <table>
+    <tr><th>Вид</th><th>Суть</th><th>Когда</th></tr>
+    <tr><td><b>LoRA</b></td><td>адаптеры A·B к матрицам внимания</td><td>стандарт; r = 4–64</td></tr>
+    <tr><td><b>QLoRA</b></td><td>база квантована в 4 бита, адаптеры обучаются поверх</td><td>файнтюн 7B на одной карте 12–24 ГБ</td></tr>
+    <tr><td><b>DoRA</b></td><td>дополнительно разлагает вес на направление и величину</td><td>точнее при малом ранге</td></tr>
+    <tr><td><b>Мульти-LoRA</b></td><td>несколько адаптеров подключены одновременно</td><td>одна модель — много задач</td></tr>
+  </table>
+  <p class="dim">Гиперпараметры LoRA: ранг r (4–64) и масштаб alpha. Больше ранг — больше «ёмкость» навыка, но больше размер адаптера.</p>
+</section>
+
+<!-- 12 -->
+<section class="slide">
+  <h2>Не влезает в одну карту: последовательное разбиение (pipeline)</h2>
+  <pre>Модель на 3 слоя делится ЦЕЛЫМИ СЛОЯМИ между картами:
+
+ GPU 0                GPU 1                GPU 2
+ слои 1–10           слои 11–20          слои 21–30
+   ▼ токен ──────────► ▼ ─────────────► ▼ ──────────► результат
+   (карта 0 считает    (карта 1 принимает   (карта 2 принимает
+   и передаёт)          и передаёт)          и возвращает)</pre>
+  <ul>
+    <li>Каждая карта хранит <b>свою часть слоёв</b> — можно собрать модель больше суммарной памяти одной карты</li>
+    <li>Минус: карты работают <b>по очереди</b> (как конвейер) — простой в каждый момент</li>
+    <li>Наш случай: Ollama/llama.cpp умеет раскладывать слои по нескольким GPU (<code>--tensor-split</code>)</li>
+  </ul>
+</section>
+
+<!-- 13 -->
+<section class="slide">
+  <h2>Параллельное разбиение (tensor parallelism)</h2>
+  <pre>ОДНА большая матрица умножения делится на части, карты считают ОДНОВРЕМЕННО:
+
+      вектор x   ──►  ┌──────────┐                ┌──────────┐
+                      │ GPU 0:   │                │ GPU 1:   │     части матрицы W
+                      │ W[0: 1/2]│                │ W[1: 1/2]│
+                      └────┬─────┘                └────┬─────┘
+                           └────► сложить части ◄──────│
+                                         │
+                                         ▼ результат</pre>
+  <ul>
+    <li>Карты работают <b>одновременно</b> — быстрее pipeline, но нужна быстрая связь между ними (NVLink)</li>
+    <li>Требует больше инженерии: каждая операция — обмен данными между картами</li>
+  </ul>
+</section>
+
+<!-- 14 -->
+<section class="slide">
+  <h2>Сравнение подходов к размещению</h2>
+  <table>
+    <tr><th>Подход</th><th>Как делит</th><th>Скорость</th><th>Когда применять</th></tr>
+    <tr><td><b>Квантизация</b></td><td>биты в числах</td><td>быстрее FP16</td><td>влезает в одну карту после сжатия</td></tr>
+    <tr><td><b>Pipeline</b></td><td>слои целиком</td><td>по очереди</td><td>несколько карт, простая связь</td></tr>
+    <tr><td><b>Tensor parallel</b></td><td>матрицы на части</td><td>параллельно</td><td>дорогие серверные GPU с NVLink</td></tr>
+    <tr><td><b>Offload в RAM</b></td><td>часть весов на CPU</td><td>медленнее GPU</td><td>карта мала, RAM много (наша Gemma: эксперты в RAM)</td></tr>
+    <tr><td><b>MoE</b></td><td>активна часть экспертов</td><td>быстро при большом размере</td><td>спроектировано заранее при обучении</td></tr>
+  </table>
+</section>
+
+<!-- 15 -->
+<section class="slide">
+  <h2>Форматы файлов: где живут веса</h2>
+  <div class="cols">
+    <div class="col">
+      <h3>safetensors</h3>
+      <pre>8 байт header_len
+JSON-заголовок:
+  {"layer1.weight":
+    {dtype:"F16",
+     shape:[4096,4096],
+     offset:0, ...}}
+затем сырые тензоры</pre>
+      <p class="dim">Формат HF: просто, безопасно (не исполняет код), но веса в полном размере</p>
+    </div>
+    <div class="col">
+      <h3>GGUF (llama.cpp / Ollama)</h3>
+      <pre>Заголовок + метаданные (JSON):
+  архитектура, токенизатор,
+  параметры квантизации
+Тензоры — уже квантованные
+  (Q4_K_M и др.)
+  + включён токенизатор:
+  один файл = вся модель</pre>
+      <p class="dim">Наш рабочий формат: один файл — загрузил в Ollama/llama.cpp и запустил</p>
+    </div>
+  </div>
+  <p>Путь модели к пользователю: <b>обучение (safetensors) → конвертация → квантование (GGUF) → загрузка</b>. Для embedding-моделей то же самое: векторы считаются из весов и кладутся в векторный индекс.</p>
+</section>
+
+<!-- 16 -->
+<section class="slide">
+  <h2>Всё вместе: путь модели в практической работе</h2>
+  <pre>Qwen2.5-Coder-7B (база, HF safetensors)
+      │
+      ├── файлнтюн на доказательствах ──► AutoReal-Prover
+      │                                        │ конвертация + Q4_K_M
+      │                                        ▼
+      └── сразу Q4_K_M ─────► GGUF ──► llama-server  ──► слот weak
+                                                                │
+                                          эмбеддинги ──► (HNSW) ┘ поиск похожих лемм</pre>
+  <ul>
+    <li>Квантизация: 14 ГБ → 4.7 ГБ — влезло в RTX 4070 (12 ГБ)</li>
+    <li>Offload: у Gemma-26B эксперты ушли в RAM — тоже влезло</li>
+    <li>LoRA — будущий способ подключать несколько прувер-навыков к одной базе</li>
+  </ul>
+</section>
+
+<!-- 17 -->
+<section class="slide">
+  <h2>Проверьте себя</h2>
+  <ul>
+    <li>Чем SLM принципиально отличается от LLM (кроме размера)?</li>
+    <li>Что теряется при Q4-квантизации и что приобретается?</li>
+    <li>Чем LoRA лучше полного файнтюна и что она не умеет?</li>
+    <li>Когда выбирать pipeline, а когда tensor parallelism?</li>
+    <li>Зачем в GGUF заголовок с метаданными, если веса и так в файле?</li>
+    <li>Как эмбеддинги помогают искать похожие леммы?</li>
+  </ul>
+  <h3>Источники</h3>
+  <ul>
+    <li>llama.cpp (форматы, квантование, offload) — <span class="mono">github.com/ggml-org/llama.cpp</span></li>
+    <li>HuggingFace docs (safetensors, конверсия) — <span class="mono">huggingface.co/docs</span></li>
+    <li>LoRA статья — Hu et al., «LoRA: Low-Rank Adaptation of Large Language Models» (arXiv 2106.09685)</li>
+    <li>QLoRA — Dettmers et al. (arXiv 2305.14314) · MoE — Shazeer et al. (arXiv 1701.06538)</li>
+  </ul>
+</section>
+
+<div class="footer" id="counter">1 / 17</div>
+<script>
+  const slides = document.querySelectorAll(".slide");
+  let cur = 0;
+  function show(n) {
+    cur = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, i) => s.classList.toggle("active", i === cur));
+    document.getElementById("counter").textContent = `${cur + 1} / ${slides.length}`;
+    document.getElementById("progress").style.width = `${((cur + 1) / slides.length) * 100}%`;
+  }
+  document.addEventListener("keydown", (e) => {
+    if (["ArrowRight", "PageDown", " ", "Enter"].includes(e.key)) { show(cur + 1); e.preventDefault(); }
+    if (["ArrowLeft", "PageUp", "Backspace"].includes(e.key)) { show(cur - 1); e.preventDefault(); }
+    if (e.key === "f" || e.key === "F" || e.key === "а" || e.key === "А") document.documentElement.requestFullscreen();
+  });
+  document.addEventListener("click", (e) => { if (e.target.closest("a")) return; show(cur + 1); });
+  show(0);
+</script>
+</body>
+</html>
